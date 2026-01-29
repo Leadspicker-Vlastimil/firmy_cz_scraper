@@ -271,11 +271,36 @@ def extract_businesses_from_page(driver):
 def get_total_pages(driver):
     """Get total number of pages from pagination."""
     max_page = 1
+    items_per_page = 15  # firmy.cz shows ~15 items per page
     
     try:
         soup = BeautifulSoup(driver.page_source, 'lxml')
+        page_text = soup.get_text()
         
-        # Look for pagination links
+        # Method 1: Look for "z celkem X nalezených" text (most reliable)
+        # Example: "Zobrazujeme výsledky 1–14 z celkem 3298 nalezených"
+        total_patterns = [
+            r'z celkem\s+(\d[\d\s]*)\s*nalezen',
+            r'z celkem\s+(\d[\d\s]*)',
+            r'celkem\s+(\d[\d\s]*)\s*firem',
+            r'(\d[\d\s]*)\s*nalezených',
+        ]
+        
+        for pattern in total_patterns:
+            match = re.search(pattern, page_text, re.IGNORECASE)
+            if match:
+                total_str = match.group(1).replace(' ', '').replace('\xa0', '')
+                try:
+                    total = int(total_str)
+                    estimated = (total + items_per_page - 1) // items_per_page
+                    if estimated > max_page:
+                        max_page = estimated
+                        print(f"  Total results: {total}, estimated pages: {estimated}")
+                    break
+                except ValueError:
+                    continue
+        
+        # Method 2: Look for pagination links
         page_links = soup.find_all('a', href=re.compile(r'[?&]page=\d+'))
         for link in page_links:
             href = link.get('href', '')
@@ -285,18 +310,17 @@ def get_total_pages(driver):
                 if page_num > max_page:
                     max_page = page_num
         
-        # Look for total results text
-        page_text = soup.get_text()
-        match = re.search(r'z celkem\s+(\d[\d\s]*)', page_text)
-        if match:
-            total_str = match.group(1).replace(' ', '')
-            try:
-                total = int(total_str)
-                estimated = (total // 15) + 1
-                if estimated > max_page:
-                    max_page = estimated
-            except ValueError:
-                pass
+        # Method 3: Look for last page number in pagination text
+        pagination_div = soup.find('div', class_=re.compile(r'pagination'))
+        if pagination_div:
+            nums = re.findall(r'\b(\d+)\b', pagination_div.get_text())
+            for n in nums:
+                try:
+                    num = int(n)
+                    if num > max_page and num < 1000:
+                        max_page = num
+                except ValueError:
+                    continue
                 
     except Exception as e:
         print(f"  Error getting pagination: {e}")
@@ -405,7 +429,7 @@ def scrape_category(driver, category_url, existing_urls):
     
     # Scrape remaining pages
     consecutive_empty = 0
-    for page_num in range(2, min(total_pages + 1, 100)):  # Cap at 100 pages for safety
+    for page_num in range(2, total_pages + 1):  # Scrape all pages
         random_delay()
         
         # Construct page URL

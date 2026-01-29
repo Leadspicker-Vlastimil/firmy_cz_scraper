@@ -185,8 +185,33 @@ async def get_total_pages(page):
     try:
         total = await page.evaluate('''() => {
             let maxPage = 1;
+            const itemsPerPage = 15;
+            const pageText = document.body.textContent;
             
-            // Look for pagination links
+            // Method 1: Look for "z celkem X nalezených" text
+            const totalPatterns = [
+                /z celkem\\s+(\\d[\\d\\s\\u00a0]*)\\s*nalezen/i,
+                /z celkem\\s+(\\d[\\d\\s\\u00a0]*)/i,
+                /celkem\\s+(\\d[\\d\\s\\u00a0]*)\\s*firem/i,
+                /(\\d[\\d\\s\\u00a0]*)\\s*nalezených/i,
+            ];
+            
+            for (const pattern of totalPatterns) {
+                const match = pageText.match(pattern);
+                if (match) {
+                    const total = parseInt(match[1].replace(/[\\s\\u00a0]/g, ''));
+                    if (!isNaN(total)) {
+                        const estimated = Math.ceil(total / itemsPerPage);
+                        if (estimated > maxPage) {
+                            maxPage = estimated;
+                            console.log('Total results:', total, 'Estimated pages:', estimated);
+                        }
+                        break;
+                    }
+                }
+            }
+            
+            // Method 2: Look for pagination links
             const pageLinks = document.querySelectorAll('a[href*="page="]');
             pageLinks.forEach(link => {
                 const match = link.href.match(/page=(\\d+)/);
@@ -196,23 +221,14 @@ async def get_total_pages(page):
                 }
             });
             
-            // Look for pagination text
+            // Method 3: Look for pagination text
             const paginationDiv = document.querySelector('.pagination, [class*="pagination"]');
             if (paginationDiv) {
-                const nums = paginationDiv.textContent.match(/\\d+/g) || [];
+                const nums = paginationDiv.textContent.match(/\\b(\\d+)\\b/g) || [];
                 nums.forEach(n => {
                     const num = parseInt(n);
                     if (num > maxPage && num < 1000) maxPage = num;
                 });
-            }
-            
-            // Look for total results text
-            const pageText = document.body.textContent;
-            const match = pageText.match(/z celkem\\s+(\\d[\\d\\s]*)/);
-            if (match) {
-                const total = parseInt(match[1].replace(/\\s/g, ''));
-                const estimated = Math.ceil(total / 15);
-                if (estimated > maxPage) maxPage = estimated;
             }
             
             return maxPage;
